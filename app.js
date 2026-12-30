@@ -52,9 +52,15 @@ const unlocked=u=>{const i=UNITS.indexOf(u);return UNITS.slice(0,i).every(unitDo
 
 // ---------- speech out ----------
 const synth=window.speechSynthesis;
-const voice=()=>{try{const v=synth.getVoices();return v.find(x=>/^es[-_]ES/i.test(x.lang))||v.find(x=>/^es/i.test(x.lang))}catch(e){}};
+const CLIPS=typeof AUDIO!=='undefined'?AUDIO:{};
+const good=v=>/premium|enhanced|mejorad|neural|natural/i.test(v.name)?2:v.localService===false?1:0;
+const voice=()=>{try{const v=synth.getVoices().filter(x=>/^es/i.test(x.lang));const es=v.filter(x=>/^es[-_]ES/i.test(x.lang));return (es.length?es:v).sort((a,b)=>good(b)-good(a))[0]}catch(e){}};
 try{synth&&synth.getVoices()}catch(e){}
-function speak(t,slow){try{if(!synth||!window.SpeechSynthesisUtterance)return;synth.cancel();const u=new SpeechSynthesisUtterance(t.replace(/\.\.\./g,'').replace(/[¿?¡!]/g,''));u.lang='es-ES';const v=voice();if(v)u.voice=v;u.rate=slow||S.slow?0.55:0.85;synth.speak(u)}catch(e){}}
+function tts(t,slow){try{if(!synth||!window.SpeechSynthesisUtterance)return;synth.cancel();const u=new SpeechSynthesisUtterance(t.replace(/\.\.\./g,'').replace(/[¿?¡!]/g,''));u.lang='es-ES';const v=voice();if(v)u.voice=v;u.rate=slow||S.slow?0.6:0.9;synth.speak(u)}catch(e){}}
+const AE=new Audio();AE.preload='auto';
+function playUrl(url,rate,fail){try{AE.pause();AE.src=url;AE.playbackRate=rate;AE.defaultPlaybackRate=rate;AE.preservesPitch=true;const p=AE.play();if(p&&p.catch)p.catch(()=>fail&&fail())}catch(e){fail&&fail()}}
+function speak(t,slow){const f=CLIPS[t],r=slow||S.slow?0.7:1;try{synth&&synth.cancel()}catch(e){}
+  if(f)playUrl('audio/'+f,r,()=>tts(t,slow));else tts(t,slow)}
 const lis=(t,cls='mini')=>`<button class="${cls}" data-say="${esc(t)}" aria-label="Listen: ${esc(t)}">${SPK}${cls==='listen'?' Listen':''}</button>`;
 const slowBtn=t=>`<button class="mini slowb" data-slow="${esc(t)}" aria-label="Listen slowly">slow</button>`;
 const ear=(t)=>`<div class="ear">${lis(t,'listen')}${slowBtn(t)}</div>`;
@@ -67,6 +73,30 @@ function recog(done){if(!SR)return done(null,'none');let r,fin=false;const end=(
   r.onresult=e=>{const alts=[];for(const a of e.results[0])alts.push(a.transcript);end(alts)};
   r.onerror=e=>end(null,e.error||'error');r.onend=()=>end(null,'nothing');
   try{r.start()}catch(e){end(null,'none')}}
+// Record yourself and compare (works without speech recognition)
+const MIC_HELP='If the microphone is blocked: open Settings, Apps, Safari, Microphone, and choose Allow.';
+let rec=null;
+async function startRec(done,fail){try{const stream=await navigator.mediaDevices.getUserMedia({audio:true});const mr=new MediaRecorder(stream),ch=[];
+  mr.ondataavailable=e=>{if(e.data&&e.data.size)ch.push(e.data)};
+  mr.onstop=()=>{stream.getTracks().forEach(t=>t.stop());done(URL.createObjectURL(new Blob(ch,{type:mr.mimeType||'audio/mp4'})))};
+  mr.start();rec={mr,timer:setTimeout(stopRec,8000)}}catch(e){fail(e&&e.name)}}
+function stopRec(){if(!rec)return;clearTimeout(rec.timer);const r=rec;rec=null;try{r.mr.stop()}catch(e){}}
+function recZone(z,target,onRate){if(!z)return;let mine=null;
+  const rate=onRate?`<div class="row"><button class="btn" data-r="no">Not yet</button><button class="btn yes" data-r="yes">I said it well</button></div>`:'';
+  const draw=(st,msg)=>{z.innerHTML=
+    st==='idle'?`<button class="cta mic" data-r="start">${MIC} Record yourself</button><p class="muted small">Listen first, then record and compare. ${MIC_HELP}</p>${S.auto&&SR?'<button class="btn wide" data-r="check">Check me automatically</button>':''}${onRate?'<button class="link" data-r="skip">Skip this one</button>':''}`:
+    st==='rec'?`<button class="cta mic on" data-r="stop">${MIC} Recording… tap to stop</button>`:
+    st==='done'?`<div class="row"><button class="btn" data-r="mine">${SPK} Play mine</button><button class="btn" data-say="${esc(target)}">${SPK} Play Spanish</button></div><button class="link" data-r="start">Record again</button>${msg?`<p class="heard">${esc(msg)}</p>`:''}${rate}`:
+    st==='listen'?`<button class="cta mic on" disabled>${MIC} Listening…</button>`:
+    `<p class="tip">${esc(msg)}</p>${rate}`};
+  z.onclick=e=>{const b=e.target.closest('[data-r]');if(!b)return;const a=b.dataset.r;
+    if(a==='start'){draw('rec');startRec(u=>{mine=u;draw('done')},err=>draw('err',(err==='NotAllowedError'?'The microphone is off for this app. ':'Recording is not available here. ')+MIC_HELP+' You can still say it out loud and rate yourself.'))}
+    else if(a==='stop')stopRec();
+    else if(a==='mine'&&mine)playUrl(mine,1);
+    else if(a==='check'){draw('listen');recog((alts,err)=>{if(alts){const r=heardOk(alts,target);if(r.ok&&onRate)return onRate(true,'I heard: “'+r.said+'”');draw(mine?'done':'err',(r.ok?pick(GOOD)+' ':'')+'I heard: “'+r.said+'”'+(r.ok?'':'. Try again, or compare your recording.'))}
+      else draw('err',err==='service-not-allowed'?'Automatic checking needs Siri & Dictation: open Settings, General, Keyboard, and turn on Enable Dictation.':err==='not-allowed'?'The microphone is off for this app. '+MIC_HELP:err==='network'?'Automatic checking needs the internet. Record yourself and compare instead.':'I didn\'t catch that. Speak close to the phone, or record yourself and compare.')})}
+    else if(a==='yes')onRate&&onRate(true,'');else if(a==='no'||a==='skip')onRate&&onRate(false,'')};
+  draw('idle')}
 function heardOk(alts,target){const tw=plain(target).split(' ').filter(Boolean);let best=0,said='';
   for(const a of alts){const aw=new Set(plain(a).split(' '));const sc=tw.filter(w=>aw.has(w)).length/Math.max(tw.length,1);if(sc>best||!said){best=Math.max(best,sc);said=a}}
   return {ok:best>=0.75,said}}
@@ -149,7 +179,7 @@ function vPractice(){if(!sess){V='learn';return render()}const s=sess;
   const top=`<div class="ptop"><button class="link" id="stop" aria-label="Stop the lesson">✕</button><div class="pbar"><i style="width:${s.i/s.q.length*100}%"></i></div><span class="xpn">${s.xp} XP</span></div>`;
   const a=s.done;let body='';
   if(step.k==='new')body=`<p class="lbl">New phrase</p><div class="card">${it.hard?'<span class="tag corner">practice more</span>':''}<p class="big" lang="es">${esc(it.es)}</p><p class="say">${esc(it.say)}</p><div class="back"><p class="en">${esc(it.en)}</p>${it.note?`<p class="note">${esc(it.note)}</p>`:''}${cz(it)}${ex(it)}</div>${ear(it.es)}</div>
-    <div id="sayzone">${SR?'<button class="btn wide" id="trysay">'+MIC+' Try saying it</button>':''}</div><button class="cta" id="got">Continue</button>`;
+    <button class="btn wide" id="trysay">${MIC} Try saying it</button><div id="sayzone"></div><button class="cta" id="got">Continue</button>`;
   else if(step.k==='mc'||step.k==='mcr'||step.k==='hear'){const f=step.k==='mc'?'en':'es';s.opts=s.opts||choices(it,f);
     const prompt=step.k==='mc'?`<p class="big" lang="es">${esc(it.es)}</p>${ear(it.es)}`:step.k==='mcr'?`<p class="big">${esc(it.en)}</p>`:`${ear(it.es)}`;
     body=`<p class="lbl">${LABEL[step.k]}</p><div class="card sm">${prompt}</div><div class="choices">${s.opts.map(id=>{const x=BYID[id],c=a?(id===it.id?' right':(id===a.pick?' wrong':'')):'';
@@ -162,12 +192,7 @@ function vPractice(){if(!sess){V='learn';return render()}const s=sess;
     <div class="ansline" id="ansline">${s.used.map((ti,j)=>`<button class="tile" data-un="${j}" ${a?'disabled':''} lang="es">${esc(s.tiles[ti])}</button>`).join('')||'<span class="muted">Tap the words below</span>'}</div>
     <div class="bank">${s.tiles.map((w,ti)=>`<button class="tile${s.used.includes(ti)?' gone':''}" data-tile="${ti}" ${a||s.used.includes(ti)?'disabled':''} lang="es">${esc(w)}</button>`).join('')}</div>
     ${a?'':`<button class="cta" id="bchk" ${s.used.length?'':'disabled'}>Check</button>`}`}
-  else if(step.k==='speak'){s.sp=s.sp||{st:SR?'idle':'self'};const sp=s.sp;
-    body=`<p class="lbl">${LABEL.speak}</p><div class="card sm"><p class="big" lang="es">${esc(it.es)}</p><p class="say">${esc(it.say)}</p><p class="muted">${esc(it.en)}</p>${ear(it.es)}</div>`+
-    (a?'':sp.st==='idle'?`<button class="cta mic" id="mic">${MIC} Tap and speak</button><button class="link" id="self">I can't speak now</button>`:
-     sp.st==='on'?`<button class="cta mic on" disabled>${MIC} Listening…</button>`:
-     sp.st==='miss'?`<p class="heard">I heard: “${esc(sp.said)}”</p><div class="row"><button class="btn" id="again2">Try again</button><button class="btn" id="skip">Skip</button></div>`:
-     `<p class="tip">${esc(sp.why||'Say it out loud, then tap Listen and compare.')}</p><div class="row"><button class="btn" id="no">Not yet</button><button class="btn yes" id="yes">I said it well</button></div>`)}
+  else if(step.k==='speak')body=`<p class="lbl">${LABEL.speak}</p><div class="card sm"><p class="big" lang="es">${esc(it.es)}</p><p class="say">${esc(it.say)}</p><p class="muted">${esc(it.en)}</p>${ear(it.es)}</div><div id="spz"></div>`;
   else if(step.k==='match'){if(!s.m){const ids=step.ids.filter(id=>BYID[id]);s.m={L:shuffle(ids),R:shuffle(ids),ok:[],miss:[],sel:null}}const m=s.m;
     body=`<p class="lbl">${LABEL.match}</p><div class="match"><div>${m.L.map(id=>`<button class="mt${m.ok.includes(id)?' ok':''}${m.sel&&m.sel.s==='L'&&m.sel.id===id?' sel':''}" data-ml="${id}" ${m.ok.includes(id)?'disabled':''} lang="es">${esc(BYID[id].es)}</button>`).join('')}</div>
      <div>${m.R.map(id=>`<button class="mt${m.ok.includes(id)?' ok':''}${m.sel&&m.sel.s==='R'&&m.sel.id===id?' sel':''}${m.flash===id?' bad':''}" data-mr="${id}" ${m.ok.includes(id)?'disabled':''}>${esc(BYID[id].en)}</button>`).join('')}</div></div>`}
@@ -177,19 +202,14 @@ function vPractice(){if(!sess){V='learn';return render()}const s=sess;
   wire(step,it)}
 function wire(step,it){const s=sess;
   if(step.k==='new'){$('got').onclick=()=>{if(!S.p[it.id]){S.p[it.id]={b:0,d:today()};save()}next()};
-    if($('trysay'))$('trysay').onclick=()=>{const z=$('sayzone');z.innerHTML='<p class="heard">Listening…</p>';recog((alts,err)=>{
-      if(alts){const r=heardOk(alts,it.es);z.innerHTML=`<p class="heard">${r.ok?pick(GOOD)+' ':''}I heard: “${esc(r.said)}”</p>`}else z.innerHTML=`<p class="muted small">${err==='not-allowed'||err==='service-not-allowed'?'The microphone is off for this app. You can still say it out loud and compare.':'I didn\'t catch that. Say it out loud and compare with Listen.'}</p>`})}}
+    $('trysay').onclick=()=>{$('trysay').remove();recZone($('sayzone'),it.es)}}
   else if(step.k==='mc'||step.k==='mcr'||step.k==='hear')MAIN().querySelectorAll('[data-pick]').forEach(b=>b.onclick=()=>answer(it,b.dataset.pick===it.id,'',b.dataset.pick));
   else if(step.k==='type'||step.k==='hearT'){const inp=$('ans');inp.oninput=()=>s.typed=inp.value;
     $('tf').onsubmit=e=>{e.preventDefault();check(it,inp.value)};$('idk').onclick=()=>answer(it,false,'')}
   else if(step.k==='build'){MAIN().querySelectorAll('[data-tile]').forEach(b=>b.onclick=()=>{s.used.push(+b.dataset.tile);render()});
     MAIN().querySelectorAll('[data-un]').forEach(b=>b.onclick=()=>{s.used.splice(+b.dataset.un,1);render()});
     $('bchk').onclick=()=>{const got=s.used.map(i=>s.tiles[i]).join(' ');const ok=plain(got)===plain(words(it.es).join(' '));answer(it,ok,ok?'':'You built: '+got)}}
-  else if(step.k==='speak'){const sp=s.sp;
-    const go=()=>{sp.st='on';render();recog((alts,err)=>{if(alts){const r=heardOk(alts,it.es);if(r.ok){answer(it,true,'I heard: “'+r.said+'”')}else{sp.st='miss';sp.said=r.said;render()}}
-      else{sp.st='self';sp.why=err==='not-allowed'||err==='service-not-allowed'?'The microphone is off for this app. Say it out loud, then tap Listen and compare.':'I didn\'t catch that. Say it out loud, then tap Listen and compare.';render()}})};
-    if($('mic'))$('mic').onclick=go;if($('again2'))$('again2').onclick=go;if($('self'))$('self').onclick=()=>{sp.st='self';render()};
-    if($('skip'))$('skip').onclick=()=>answer(it,false,'');if($('yes'))$('yes').onclick=()=>answer(it,true,'');if($('no'))$('no').onclick=()=>answer(it,false,'')}
+  else if(step.k==='speak')recZone($('spz'),it.es,(ok,msg)=>answer(it,ok,msg||(ok?'Nice and clear.':'Listen again and keep practising.')));
   else if(step.k==='match'){const m=s.m;
     const tap=(side,id)=>{if(!m.sel||m.sel.s===side){m.sel={s:side,id};m.flash=null;if(side==='L')speak(BYID[id].es);return render()}
       if(m.sel.id===id){m.ok.push(id);if(side==='L')speak(BYID[id].es)}else{m.miss.push(m.sel.id,id);m.flash=side==='R'?id:m.sel.id}m.sel=null;
@@ -228,7 +248,7 @@ function vDialog(){const d=DLG.find(x=>x.id===dlg?.id);if(!d){V='talk';return re
   for(let i=0;i<g.i;i++){const l=d.lines[i];html+=bub('they',l.they,l.en)+bub('me',l.ok,l.okEn)}
   if(g.i<d.lines.length){const l=d.lines[g.i];g.opts=g.opts||shuffle([l.ok,...l.bad]);
     html+=`<div class="bub they"><p lang="es">${esc(l.they)} ${lis(l.they,'mini sm')}${slowBtn(l.they)}</p>${g.show?`<p class="muted small">${esc(l.en)}</p>`:'<button class="link small" id="showen">Show English</button>'}</div></div>`;
-    if(g.got){html+=bub('me',l.ok,l.okEn)+`<div id="sayzone">${SR?`<button class="btn wide" id="trysay">${MIC} Say your answer</button>`:'<p class="muted small">Say your answer out loud.</p>'}</div><button class="cta" id="dnext">Continue</button>`}
+    if(g.got){html+=bub('me',l.ok,l.okEn)+`<button class="btn wide" id="trysay">${MIC} Say your answer</button><div id="sayzone"></div><button class="cta" id="dnext">Continue</button>`}
     else html+=`<p class="lbl">Your answer</p><div class="choices">${g.opts.map((o,j)=>`<button class="choice${g.wrong.includes(j)?' wrong':''}" data-opt="${j}" ${g.wrong.includes(j)?'disabled':''} lang="es">${esc(o)}</button>`).join('')}</div>${g.wrong.length?`<p class="muted">${pick(['Not that one. Try another.','Close. Have another look.'])}</p>`:''}`}
   else{html+=`</div><section class="hero endc"><h2>${pick(GOOD)}</h2><p class="muted">Conversation done. Try it again and say every answer out loud.</p><button class="cta" id="dagain">Again</button><button class="btn wide" id="dall">All conversations</button></section>`}
   MAIN().innerHTML=html;$('back').onclick=()=>{dlg=null;V='talk';render()};
@@ -237,8 +257,7 @@ function vDialog(){const d=DLG.find(x=>x.id===dlg?.id);if(!d){V='talk';return re
   if($('showen'))$('showen').onclick=()=>{g.show=1;render()};
   MAIN().querySelectorAll('[data-opt]').forEach(b=>b.onclick=()=>{const j=+b.dataset.opt;if(g.opts[j]===l.ok){g.got=1;if(!g.wrong.length)addXp(5);speak(l.ok)}else g.wrong.push(j);render()});
   if($('dnext'))$('dnext').onclick=()=>{g.i++;g.got=0;g.wrong=[];g.opts=null;g.show=0;if(g.i>=d.lines.length){S.dl[d.id]=(S.dl[d.id]||0)+1;addXp(10)}render();const n=d.lines[g.i];if(n)speak(n.they)};
-  if($('trysay'))$('trysay').onclick=()=>{const z=$('sayzone');z.innerHTML='<p class="heard">Listening…</p>';recog((alts,err)=>{
-    if(alts){const r=heardOk(alts,l.ok);z.innerHTML=`<p class="heard">${r.ok?pick(GOOD)+' ':''}I heard: “${esc(r.said)}”</p>`}else z.innerHTML=`<p class="muted small">${err==='not-allowed'||err==='service-not-allowed'?'The microphone is off for this app. Say it out loud anyway.':'I didn\'t catch that. Say it out loud anyway.'}</p>`})};}
+  if($('trysay'))$('trysay').onclick=()=>{$('trysay').remove();recZone($('sayzone'),l.ok)};}
 
 // ---------- survival, words ----------
 function vSurvival(){MAIN().innerHTML=`<h2 class="ut">Survival phrases</h2><p class="tip">Your quick sheet for the café table, the taxi and the station.</p>`+
@@ -261,13 +280,14 @@ document.addEventListener('click',e=>{const t=e.target;
   const gl=t.closest('[data-goal]');if(gl){S.goal=+gl.dataset.goal;save();render()}},true);
 for(const t of ['learn','talk','survival','words'])$('t-'+t).onclick=()=>{if(V==='practice'&&sess&&t==='learn')return render();V=t;render();scrollTo(0,0)};
 $('slow').onclick=()=>{S.slow=S.slow?0:1;save();$('slow').setAttribute('aria-pressed',!!S.slow)};
+if($('auto')){if(!SR)$('auto').hidden=true;$('auto').onclick=()=>{S.auto=S.auto?0:1;save();$('auto').setAttribute('aria-pressed',!!S.auto);render()}}
 $('reset').onclick=()=>{if(!armed){armed=1;$('reset').textContent='Tap again to reset all progress';setTimeout(()=>{armed=0;$('reset').textContent='Reset progress'},4000);return}
-  S={p:{},days:[],best:0,newPer:7,slow:S.slow,xp:{},goal:S.goal,done:{},cp:{},dl:{}};save();armed=0;$('reset').textContent='Reset progress';sess=null;V='learn';render()};
+  S={p:{},days:[],best:0,newPer:7,slow:S.slow,auto:S.auto,xp:{},goal:S.goal,done:{},cp:{},dl:{}};save();armed=0;$('reset').textContent='Reset progress';sess=null;V='learn';render()};
 if(!synth||!window.SpeechSynthesisUtterance)$('nospeech').hidden=false;
 
 // keep the screen if the page reloads with a new version
 const h=window.claude?.hot;
 h?.snapshot?.(()=>({V,curUnit,sess,fc,dlg}));
-const boot=d=>{if(d&&d.V){V=d.V;curUnit=d.curUnit;sess=d.sess;fc=d.fc;dlg=d.dlg}$('slow').setAttribute('aria-pressed',!!S.slow);render()};
+const boot=d=>{if(d&&d.V){V=d.V;curUnit=d.curUnit;sess=d.sess;fc=d.fc;dlg=d.dlg}$('slow').setAttribute('aria-pressed',!!S.slow);if($('auto'))$('auto').setAttribute('aria-pressed',!!S.auto);render()};
 h?.ready?h.ready(boot):boot(h?.data??{});
 }

@@ -161,10 +161,11 @@ input:disabled{opacity:.8}
 <main><div class="wrap">
   <p class="warn" id="nospeech" hidden>This browser can't speak the words aloud. Safari on iPhone can.</p>
   <div id="view"></div>
-  <div class="foot"><button class="chip" id="slow" aria-pressed="false">Slow voice</button><span>Progress stays on this phone.</span><button class="ln" id="reset">Reset progress</button></div>
+  <div class="foot"><button class="chip" id="slow" aria-pressed="false">Slow voice</button><button class="chip" id="auto" aria-pressed="false">Auto-check speaking</button><span>Progress stays on this phone.</span><button class="ln" id="reset">Reset progress</button></div>
 </div></main>
 <script src="data.js"></script>
 <script src="dialogues.js"></script>
+<script src="audio.js"></script>
 <script src="app.js"></script>
 <script>
 if('serviceWorker' in navigator){addEventListener('load',()=>{navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).catch(()=>{})})}
