@@ -1,5 +1,5 @@
 // Bump VERSION whenever any file changes, so phones fetch the new files next time they are online.
-const VERSION='es-v2';
+const VERSION='es-v3';
 importScripts('audio.js');
 const FILES=['./','index.html','data.js','dialogues.js','audio.js','app.js','manifest.webmanifest','icon-192.png','icon-512.png','apple-touch-icon.png']
   .concat([...new Set(Object.values(AUDIO))].map(f=>'audio/'+f));

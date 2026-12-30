@@ -81,22 +81,41 @@ async function startRec(done,fail){try{const stream=await navigator.mediaDevices
   mr.onstop=()=>{stream.getTracks().forEach(t=>t.stop());done(URL.createObjectURL(new Blob(ch,{type:mr.mimeType||'audio/mp4'})))};
   mr.start();rec={mr,timer:setTimeout(stopRec,8000)}}catch(e){fail(e&&e.name)}}
 function stopRec(){if(!rec)return;clearTimeout(rec.timer);const r=rec;rec=null;try{r.mr.stop()}catch(e){}}
-function recZone(z,target,onRate){if(!z)return;let mine=null;
+function recZone(z,target,onRate){if(!z)return;let mine=null,lastOk=false;
   const rate=onRate?`<div class="row"><button class="btn" data-r="no">Not yet</button><button class="btn yes" data-r="yes">I said it well</button></div>`:'';
   const draw=(st,msg)=>{z.innerHTML=
     st==='idle'?`<button class="cta mic" data-r="start">${MIC} Record yourself</button><p class="muted small">Listen first, then record and compare. ${MIC_HELP}</p>${S.auto&&SR?'<button class="btn wide" data-r="check">Check me automatically</button>':''}${onRate?'<button class="link" data-r="skip">Skip this one</button>':''}`:
     st==='rec'?`<button class="cta mic on" data-r="stop">${MIC} Recording… tap to stop</button>`:
     st==='done'?`<div class="row"><button class="btn" data-r="mine">${SPK} Play mine</button><button class="btn" data-say="${esc(target)}">${SPK} Play Spanish</button></div><button class="link" data-r="start">Record again</button>${msg?`<p class="heard">${esc(msg)}</p>`:''}${rate}`:
-    st==='listen'?`<button class="cta mic on" disabled>${MIC} Listening…</button>`:
-    `<p class="tip">${esc(msg)}</p>${rate}`};
+    st==='listen'?`<button class="cta mic on" disabled>${MIC} Listening… say it now</button>`:
+    st==='result'?`<p class="heard">${msg.ok?pick(GOOD)+' You said it right.':'Nearly there. Look at the red words.'}</p>${alignHtml(msg)}<div class="row"><button class="btn" data-r="check">Try again</button>${onRate?(msg.ok?'<button class="btn yes" data-r="yes">Continue</button>':'<button class="btn" data-r="skip">Skip</button>'):`<button class="btn" data-say="${esc(target)}">${SPK} Play Spanish</button>`}</div><button class="link" data-r="start">Record and compare instead</button>`:
+    `<p class="tip">${esc(msg)}</p><button class="cta mic" data-r="start">${MIC} Record yourself</button>${rate}`};
   z.onclick=e=>{const b=e.target.closest('[data-r]');if(!b)return;const a=b.dataset.r;
     if(a==='start'){draw('rec');startRec(u=>{mine=u;draw('done')},err=>draw('err',(err==='NotAllowedError'?'The microphone is off for this app. ':'Recording is not available here. ')+MIC_HELP+' You can still say it out loud and rate yourself.'))}
     else if(a==='stop')stopRec();
     else if(a==='mine'&&mine)playUrl(mine,1);
-    else if(a==='check'){draw('listen');recog((alts,err)=>{if(alts){const r=heardOk(alts,target);if(r.ok&&onRate)return onRate(true,'I heard: “'+r.said+'”');draw(mine?'done':'err',(r.ok?pick(GOOD)+' ':'')+'I heard: “'+r.said+'”'+(r.ok?'':'. Try again, or compare your recording.'))}
-      else draw('err',err==='service-not-allowed'?'Automatic checking needs Siri & Dictation: open Settings, General, Keyboard, and turn on Enable Dictation.':err==='not-allowed'?'The microphone is off for this app. '+MIC_HELP:err==='network'?'Automatic checking needs the internet. Record yourself and compare instead.':'I didn\'t catch that. Speak close to the phone, or record yourself and compare.')})}
-    else if(a==='yes')onRate&&onRate(true,'');else if(a==='no'||a==='skip')onRate&&onRate(false,'')};
+    else if(a==='check'){draw('listen');recog((alts,err)=>{if(alts&&alts.length){const r=bestAlign(alts,target);r.ok=r.score>=0.75;lastOk=r.ok;draw('result',r)}
+      else draw('err',err==='service-not-allowed'?'Automatic checking needs Siri & Dictation: open Settings, General, Keyboard, and turn on Enable Dictation. For now, record yourself and compare.':err==='not-allowed'?'The microphone is off for this app. '+MIC_HELP:err==='network'?'Automatic checking needs the internet. Record yourself and compare instead.':'The phone didn\'t hear anything that time. Speak close to the phone and try again, or record yourself and compare.')})}
+    else if(a==='yes')onRate&&onRate(true,lastOk?'The phone heard every word.':'');else if(a==='no'||a==='skip')onRate&&onRate(false,'')};
   draw('idle')}
+// Word-by-word check of what the phone heard
+function lev(a,b){const m=a.length,n=b.length;let p=Array.from({length:n+1},(_,j)=>j);for(let i=1;i<=m;i++){const c=[i];for(let j=1;j<=n;j++)c[j]=Math.min(p[j]+1,c[j-1]+1,p[j-1]+(a[i-1]===b[j-1]?0:1));p=c}return p[n]}
+const near=(a,b)=>a===b||lev(a,b)<=(Math.max(a.length,b.length)>=5?2:1);
+const pw=w=>plain(w).replace(/ /g,'');
+function align(target,heard){const T=target.replace(/\.\.\./g,'').split(/\s+/).filter(w=>pw(w)),H=heard.split(/\s+/).filter(w=>pw(w));
+  const tp=T.map(pw),hp=H.map(pw),m=T.length,n=H.length,D=Array.from({length:m+1},(_,i)=>Array.from({length:n+1},(_,j)=>i+j));
+  const two=(i,j)=>j>=2&&near(tp[i-1],hp[j-2]+hp[j-1]);
+  for(let i=1;i<=m;i++)for(let j=1;j<=n;j++)D[i][j]=Math.min(D[i-1][j]+1,D[i][j-1]+1,D[i-1][j-1]+(near(tp[i-1],hp[j-1])?0:1),two(i,j)?D[i-1][j-2]:99);
+  const ops=[];let i=m,j=n;
+  while(i>0||j>0){if(i>0&&two(i,j)&&D[i][j]===D[i-1][j-2]){ops.unshift({t:T[i-1],h:H[j-2]+' '+H[j-1],k:'ok'});i--;j-=2}
+    else if(i>0&&j>0&&D[i][j]===D[i-1][j-1]+(near(tp[i-1],hp[j-1])?0:1)){ops.unshift({t:T[i-1],h:H[j-1],k:near(tp[i-1],hp[j-1])?'ok':'bad'});i--;j--}
+    else if(i>0&&D[i][j]===D[i-1][j]+1){ops.unshift({t:T[i-1],k:'miss'});i--}else{ops.unshift({h:H[j-1],k:'extra'});j--}}
+  const good=ops.filter(o=>o.k==='ok').length;return {ops,score:good/Math.max(m,1)}}
+function bestAlign(alts,target){let best=null;for(const a of alts){const r=align(target,a);r.said=a;if(!best||r.score>best.score)best=r}return best}
+function alignHtml(r){const clean=w=>w.replace(/[¿?¡!.,;:]/g,'');
+  const row=r.ops.map(o=>o.k==='extra'?`<span class="w-x">${esc(clean(o.h))}</span>`:`<span class="w-${o.k}">${esc(clean(o.t))}</span>`).join(' ');
+  const tips=r.ops.filter(o=>o.k==='bad'||o.k==='miss').map(o=>{const w=clean(o.t);return `<li>${o.k==='bad'?`You said “${esc(clean(o.h))}”, aim for <b lang="es">${esc(w)}</b>`:`I didn't hear <b lang="es">${esc(w)}</b>`} <button class="mini sm" data-say="${esc(w)}" aria-label="Listen to ${esc(w)}">${SPK}</button></li>`}).join('');
+  return `<p class="muted small">The phone heard: “${esc(r.said)}”</p><p class="words" lang="es">${row}</p>${tips?`<ul class="tips">${tips}</ul>`:''}`}
 function heardOk(alts,target){const tw=plain(target).split(' ').filter(Boolean);let best=0,said='';
   for(const a of alts){const aw=new Set(plain(a).split(' '));const sc=tw.filter(w=>aw.has(w)).length/Math.max(tw.length,1);if(sc>best||!said){best=Math.max(best,sc);said=a}}
   return {ok:best>=0.75,said}}
